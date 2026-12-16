@@ -27,7 +27,7 @@ Bandsintown ──> scraper.py ──> data/raw/*.json ──> transform.py ─�
 | Prédiction | Entraînement sur les événements passés : ROC-AUC de 0,797 sur les plus récents, contre 0,499 pour une référence naïve |
 | Chargement | Table BigQuery `dataset_group_1.events_bandsintown`, 4444 lignes |
 | API | 15 routes protégées par un token, avec pagination |
-| Déploiement | Image Docker dans Artifact Registry, API en ligne sur Cloud Run |
+| Déploiement | Image Docker dans Artifact Registry, API en ligne sur Cloud Run : https://api-group-1-115951764807.europe-west1.run.app/docs |
 
 ## Sommaire
 
@@ -574,7 +574,60 @@ docker run --rm -p 8080:8080 --memory 512m `
   europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1
 ```
 
-La page `http://localhost:8080/docs` affiche alors l'API. En local seulement, la clé est montée dans le conteneur en lecture seule (`-v`) : elle n'est pas dans l'image. `--memory 512m` reproduit la limite de mémoire de Cloud Run.
+La page `http://localhost:8080/docs` affiche alors l'API. En local seulement, la clé est montée dans le conteneur en lecture seule (`-v`) : elle n'est pas dans l'image. `--memory 512m` reproduit la limite de mémoire de Cloud Run : l'API utilise environ 190 Mo, prédiction comprise. `Ctrl+C` arrête le conteneur.
+
+Sans `GOOGLE_APPLICATION_CREDENTIALS` ni `-v`, le conteneur s'arrête au démarrage avec `DefaultCredentialsError` : il n'a aucune identité Google. Ce problème n'existe pas sur Cloud Run, qui donne au conteneur l'identité du service account.
+
+### Publier l'image dans Artifact Registry
+
+```powershell
+gcloud auth configure-docker europe-west1-docker.pkg.dev   # une seule fois par PC
+docker push europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1
+gcloud artifacts docker images list europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1
+```
+
+`configure-docker` autorise Docker à utiliser le compte connecté à `gcloud`. Le nom de l'image indique où elle est publiée : `région-docker.pkg.dev/projet/dépôt/image:tag`. Pour une nouvelle version, utiliser un nouveau tag (`v2`, `v3`...) plutôt que de réécrire `v1`.
+
+### Déployer sur Cloud Run
+
+Le token est stocké dans Secret Manager (`group-1-api-token`), jamais dans le code ni dans l'image. Puis :
+
+```powershell
+gcloud run deploy api-group-1 `
+  --region europe-west1 `
+  --image europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1 `
+  --service-account ur2-group-1@ai-technologies-ur2.iam.gserviceaccount.com `
+  --set-secrets API_TOKEN=group-1-api-token:latest `
+  --cpu 0.5 --memory 512Mi --concurrency 1 `
+  --min-instances 0 --max-instances 1 `
+  --allow-unauthenticated
+```
+
+| Option | Rôle |
+|---|---|
+| `--service-account` | identité du conteneur : c'est elle qui lit BigQuery et le secret, sans fichier de clé |
+| `--set-secrets API_TOKEN=group-1-api-token:latest` | Cloud Run lit la dernière version du secret et la donne au code dans la variable `API_TOKEN` |
+| `--cpu 0.5 --memory 512Mi --concurrency 1` | tailles imposées par le cours, à ne pas augmenter : le projet est facturé |
+| `--min-instances 0 --max-instances 1` | le service s'éteint sans trafic et ne dépasse jamais une instance, ce qui borne le coût |
+| `--allow-unauthenticated` | URL publique : le token est la seule protection de l'API |
+
+Il n'y a pas de `--set-env-vars` : le code ne lit aucune autre variable. Le secret est lu au démarrage du conteneur : après une nouvelle version du token, relancer la même commande `gcloud run deploy`.
+
+**URL de l'API :** https://api-group-1-115951764807.europe-west1.run.app (Swagger : `/docs`). Le token se transmet en privé, jamais dans une URL partagée.
+
+Avec `--min-instances 0`, la première requête après une période sans trafic prend quelques secondes : le service redémarre.
+
+### Vérifier et dépanner
+
+Console Google Cloud → Cloud Run → `api-group-1` : coche verte, révision avec 100 % du trafic, CPU 0,5, mémoire 512 Mi, service account `ur2-group-1`, et `API_TOKEN` lié au secret. Les erreurs Python apparaissent dans l'onglet « Journaux ».
+
+| Symptôme | Cause probable |
+|---|---|
+| `failed to start and listen on the port` | l'application plante au démarrage : lire l'erreur dans les journaux |
+| erreur sur le secret (`not found`, `permission denied`) | le secret n'a pas de version activée, ou son nom est mal écrit dans `--set-secrets` |
+| `Permission denied` sur le service account | ce n'est pas `ur2-group-1` |
+| `denied` ou `unauthorized` au `docker push` | `gcloud auth configure-docker` n'a pas été lancé |
+| 403 avec le bon token | le token envoyé diffère de la dernière version du secret |
 
 ## En cas d'erreur
 
