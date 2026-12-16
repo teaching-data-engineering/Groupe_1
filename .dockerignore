@@ -1,0 +1,11 @@
+.env
+*.json
+!models/*.json
+credentials/
+.git/
+.venv/
+__pycache__/
+data/
+notebooks/
+tests/
+.claude/

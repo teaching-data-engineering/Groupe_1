@@ -1,5 +1,4 @@
 from datetime import date
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -8,7 +7,6 @@ from google.cloud import bigquery
 
 from bandsintown_scraper.loader import (
     BIGQUERY_SCHEMA,
-    get_bigquery_client,
     load_events_to_bigquery,
     prepare_for_bigquery,
 )
@@ -77,8 +75,3 @@ def test_load_events_to_bigquery_replaces_table(events_df):
     assert job_config.write_disposition == bigquery.WriteDisposition.WRITE_TRUNCATE
     assert job_config.schema == BIGQUERY_SCHEMA
     client.load_table_from_dataframe.return_value.result.assert_called_once()
-
-
-def test_get_bigquery_client_explains_missing_key(tmp_path):
-    with pytest.raises(FileNotFoundError, match="credentials/gcp_key.json"):
-        get_bigquery_client(credentials_path=Path(tmp_path / "absente.json"))

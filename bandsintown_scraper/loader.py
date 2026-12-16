@@ -1,9 +1,6 @@
 """Chargement des événements enrichis dans une table BigQuery."""
 import pandas as pd
 from google.cloud import bigquery
-from google.oauth2 import service_account
-
-from bandsintown_scraper.config import GCP_CREDENTIALS_PATH
 
 # Schéma explicite : la détection automatique de BigQuery se trompe sur les colonnes souvent vides
 BIGQUERY_SCHEMA = [
@@ -40,15 +37,13 @@ BOOLEAN_COLUMNS = [field.name for field in BIGQUERY_SCHEMA if field.field_type =
 STRING_COLUMNS = [field.name for field in BIGQUERY_SCHEMA if field.field_type == "STRING"]
 
 
-def get_bigquery_client(credentials_path=GCP_CREDENTIALS_PATH):
-    """Client BigQuery authentifié avec la clé du compte de service. Le projet est lu dans la clé."""
-    if not credentials_path.exists():
-        raise FileNotFoundError(
-            f"Clé GCP introuvable : {credentials_path}. "
-            "Placez la clé JSON du compte de service dans credentials/gcp_key.json."
-        )
-    credentials = service_account.Credentials.from_service_account_file(credentials_path)
-    return bigquery.Client(credentials=credentials, project=credentials.project_id)
+def get_bigquery_client():
+    """Client BigQuery avec les identifiants par défaut de Google (ADC).
+
+    Sur Cloud Run : le service account attaché au service. En local : la clé indiquée par la variable
+    d'environnement GOOGLE_APPLICATION_CREDENTIALS. Aucun chemin de clé n'est écrit dans le code.
+    """
+    return bigquery.Client()
 
 
 def prepare_for_bigquery(events_df):

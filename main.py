@@ -4,11 +4,11 @@ from datetime import date
 
 from google.api_core.exceptions import GoogleAPIError
 
-from bandsintown_scraper import load_events_dataframe, scrap_all_events
 from bandsintown_scraper.config import OUTPUT_CSV
 from bandsintown_scraper.loader import load_events_to_bigquery
 from bandsintown_scraper.model import print_report, save_model, train_model
-from bandsintown_scraper.scraper import ScrapingError
+from bandsintown_scraper.scraper import ScrapingError, scrap_all_events
+from bandsintown_scraper.transform import load_events_dataframe
 
 
 def parse_args():
