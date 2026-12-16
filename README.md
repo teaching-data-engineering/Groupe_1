@@ -27,6 +27,7 @@ Bandsintown ──> scraper.py ──> data/raw/*.json ──> transform.py ─�
 | Prédiction | Entraînement sur les événements passés : ROC-AUC de 0,797 sur les plus récents, contre 0,499 pour une référence naïve |
 | Chargement | Table BigQuery `dataset_group_1.events_bandsintown`, 4444 lignes |
 | API | 15 routes protégées par un token, avec pagination |
+| Déploiement | Image Docker dans Artifact Registry, API en ligne sur Cloud Run |
 
 ## Sommaire
 
@@ -40,7 +41,8 @@ Bandsintown ──> scraper.py ──> data/raw/*.json ──> transform.py ─�
 8. [API](#api)
 9. [Notebooks](#notebooks)
 10. [Tests](#tests)
-11. [En cas d'erreur](#en-cas-derreur)
+11. [Docker et Cloud Run](#docker-et-cloud-run)
+12. [En cas d'erreur](#en-cas-derreur)
 
 ## Structure du repository
 
@@ -76,7 +78,9 @@ Groupe_1/
 │   └── gcp_key.json            clé du compte de service GCP
 ├── requirements.txt            dépendances du projet
 ├── requirements-dev.txt        dépendances pour les tests et les notebooks
-└── requirements_API.txt        dépendances de l'API
+├── requirements_API.txt        dépendances de l'API (installées dans l'image Docker)
+├── Dockerfile                  recette de l'image Docker de l'API
+└── .dockerignore               fichiers exclus de l'image : secrets, données, tests
 ```
 
 Les pages brutes, le cache et le CSV sont versionnés : un membre du groupe qui fait `git pull` peut travailler sur les données sans refaire la collecte.
@@ -109,7 +113,7 @@ Quand le `.venv` est activé, `(.venv)` apparaît au début de la ligne du termi
 | `python main.py --skip-scraping` | reconstruit le CSV à partir des pages déjà collectées | aucune |
 | `python main.py --skip-scraping --enrich-online` | ajoute les coordonnées GPS des salles manquantes | Nominatim |
 | `python main.py --skip-scraping --train` | entraîne le modèle de popularité | aucune |
-| `python main.py --skip-scraping --load-bigquery` | charge les événements dans la table BigQuery | BigQuery |
+| `python main.py --skip-scraping --load-bigquery` | charge les événements dans la table BigQuery (voir « Accès à GCP ») | BigQuery |
 | `fastapi dev api/app/main.py` | lance l'API sur `http://127.0.0.1:8000` | BigQuery |
 | `pytest` | lance les tests | aucune |
 | `python main.py --help` | affiche toutes les options | aucune |
@@ -351,14 +355,25 @@ Les événements enrichis (les mêmes que dans le CSV) sont chargés dans la tab
 
 ### Accès à GCP
 
-L'accès se fait avec la **clé JSON du compte de service** du groupe (`ur2-group-1`). Le projet GCP est lu dans la clé :
+Le code ne contient ni la clé ni son chemin : `get_bigquery_client` crée `bigquery.Client()`, qui trouve seul ses identifiants (Application Default Credentials). Le projet GCP est lu dans ces identifiants.
 
-1. placer la clé, telle quelle, dans `credentials/gcp_key.json` ;
-2. vérifier avec `git status` que `credentials/` n'apparaît pas : le dossier est ignoré par git.
+| Où | Identifiants utilisés |
+|---|---|
+| En local | la clé JSON du compte de service du groupe (`ur2-group-1`), indiquée par la variable `GOOGLE_APPLICATION_CREDENTIALS` |
+| Sur Cloud Run | le service account attaché au service, sans aucun fichier |
 
-> **Ne jamais mettre le contenu de la clé dans le code** (`config.py`…) ni la commiter. Elle donne accès au projet GCP : une fois sur GitHub, n'importe qui pourrait s'en servir, et Google désactive souvent automatiquement les clés publiées. `config.py` ne contient que le **chemin** de la clé.
+En local :
 
-Le chemin de la clé se change dans `config.py` (`GCP_CREDENTIALS_PATH`). Le dataset et la table sont écrits dans `loader.py` et `api/app/data_base.py`.
+1. placer la clé, telle quelle, dans `credentials/gcp_key.json`, et vérifier avec `git status` que `credentials/` n'apparaît pas : le dossier est ignoré par git ;
+2. dans chaque nouveau terminal, depuis le dossier `Groupe_1` :
+
+```powershell
+$env:GOOGLE_APPLICATION_CREDENTIALS = "credentials\gcp_key.json"
+```
+
+> **Ne jamais mettre la clé dans le code, dans un commit ou dans l'image Docker.** Elle donne accès au projet GCP : une fois publiée, n'importe qui pourrait s'en servir, et Google désactive souvent automatiquement les clés publiées.
+
+Le dataset et la table sont écrits dans `loader.py` et `api/app/data_base.py`.
 
 ### Fonctionnement (`loader.py`)
 
@@ -385,14 +400,17 @@ L'API FastAPI lit les événements dans BigQuery, avec la fonction `run_query` d
 
 Il faut trois éléments :
 
-1. `credentials/gcp_key.json` : la clé GCP, pour lire BigQuery ;
+1. la variable d'environnement `GOOGLE_APPLICATION_CREDENTIALS` : le chemin de la clé GCP, pour lire BigQuery (voir « Accès à GCP ») ;
 2. la variable d'environnement `API_TOKEN` : le token de l'API (voir ci-dessous) ;
 3. un modèle `.joblib` et son rapport `.json` dans `models/`, seulement pour la route de prédiction : `python main.py --skip-scraping --train`.
 
 ```powershell
+$env:GOOGLE_APPLICATION_CREDENTIALS = "credentials\gcp_key.json"
 $env:API_TOKEN = "votre_token"
 fastapi dev api/app/main.py
 ```
+
+Les deux variables disparaissent à la fermeture du terminal : il faut les redéfinir dans chaque nouveau terminal.
 
 L'API tourne alors sur `http://127.0.0.1:8000`, et la page `http://127.0.0.1:8000/docs` permet d'essayer chaque route. Laisser le terminal ouvert ; `Ctrl+C` arrête le serveur.
 
@@ -507,7 +525,7 @@ pytest              # tous les tests
 pytest -v           # avec le nom de chaque test
 ```
 
-Les 24 tests utilisent de petites données inventées et des dossiers temporaires : ils n'envoient aucune requête (ni à Bandsintown, ni à BigQuery) et n'écrivent rien dans `data/` ni dans `models/`. Ils demandent `requirements-dev.txt`. L'API n'a pas de tests automatiques, car elle se connecte à BigQuery dès son démarrage. Les tests vérifient notamment :
+Les 23 tests utilisent de petites données inventées et des dossiers temporaires : ils n'envoient aucune requête (ni à Bandsintown, ni à BigQuery) et n'écrivent rien dans `data/` ni dans `models/`. Ils demandent `requirements-dev.txt`. L'API n'a pas de tests automatiques, car elle se connecte à BigQuery dès son démarrage. Les tests vérifient notamment :
 
 - le scraper : requête sur un jour entier, erreur si le site refuse, fin des résultats, limite de l'API ;
 - l'absence de fuite de données : `nb_rsvp` ne fait pas partie des variables ;
@@ -517,7 +535,46 @@ Les 24 tests utilisent de petites données inventées et des dossiers temporaire
 - que chaque modèle est optimisé et que le meilleur est bien retenu ;
 - que le modèle et son rapport sont bien sauvegardés ;
 - les règles de la transformation : type d'événement, ville, version la plus récente d'un événement ;
-- le chargement BigQuery, avec un faux client : colonnes dans l'ordre du schéma, conversion des types, remplacement de la table, message clair si la clé manque.
+- le chargement BigQuery, avec un faux client : colonnes dans l'ordre du schéma, conversion des types, remplacement de la table.
+
+## Docker et Cloud Run
+
+L'API est mise en ligne sur Cloud Run : le code est empaqueté dans une image Docker, publiée dans Artifact Registry, puis exécutée par Cloud Run, qui lit BigQuery avec le service account du groupe.
+
+```
+Code + Dockerfile ──> image Docker ──> Artifact Registry (group-1) ──> Cloud Run (api-group-1) ──> BigQuery
+```
+
+| Ressource | Nom |
+|---|---|
+| Projet et région | `ai-technologies-ur2`, `europe-west1` |
+| Image | `europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1` |
+| Secret du token | `group-1-api-token` (Secret Manager), donné au code dans la variable `API_TOKEN` |
+| Service account | `ur2-group-1@ai-technologies-ur2.iam.gserviceaccount.com` |
+| Service Cloud Run | `api-group-1` |
+
+### L'image
+
+- **`Dockerfile`** : part de `python:3.13-slim` (la version du `.venv` où le modèle a été entraîné), installe `requirements_API.txt`, copie `api/`, `bandsintown_scraper/` et `models/`, puis lance `uvicorn api.app.main:app --host 0.0.0.0 --port 8080` avec un utilisateur sans droits particuliers.
+- **Dépendances avant le code :** Docker garde en cache les couches inchangées. Comme `requirements_API.txt` est copié et installé avant le code, modifier le code ne relance pas l'installation des bibliothèques.
+- **`.dockerignore`** : la clé GCP, les fichiers `.json` (sauf les rapports du modèle, lus par la route de prédiction), les données, les notebooks, les tests et `.git` n'entrent jamais dans l'image.
+- **`scikit-learn==1.9.1`** est épinglé dans `requirements_API.txt` : un modèle `.joblib` ne se recharge correctement qu'avec la version de scikit-learn qui l'a créé.
+- **Aucun secret dans l'image :** le token vient de la variable `API_TOKEN`, et BigQuery utilise les identifiants par défaut de Google (voir « Accès à GCP »).
+
+### Construire et tester en local
+
+Docker Desktop doit être lancé. Depuis le dossier `Groupe_1` :
+
+```powershell
+docker build --platform linux/amd64 -t europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1 .
+docker run --rm -p 8080:8080 --memory 512m `
+  -e API_TOKEN=token_de_test `
+  -e GOOGLE_APPLICATION_CREDENTIALS=/key.json `
+  -v "${PWD}\credentials\gcp_key.json:/key.json:ro" `
+  europe-west1-docker.pkg.dev/ai-technologies-ur2/group-1/api:v1
+```
+
+La page `http://localhost:8080/docs` affiche alors l'API. En local seulement, la clé est montée dans le conteneur en lecture seule (`-v`) : elle n'est pas dans l'image. `--memory 512m` reproduit la limite de mémoire de Cloud Run.
 
 ## En cas d'erreur
 
@@ -530,7 +587,7 @@ Les 24 tests utilisent de petites données inventées et des dossiers temporaire
 | `429 (trop de requêtes), pause de ... s` | trop de requêtes en peu de temps | rien à faire : le scraper attend puis réessaie |
 | `nominatim.openstreetmap.org/search injoignable` | le réseau bloque Nominatim, ou le service est en panne | relancer `--enrich-online` plus tard ou depuis un autre réseau. Le CSV est quand même écrit |
 | `PermissionError` sur `events_bandsintown.csv` | le CSV est ouvert dans Excel ou LibreOffice | fermer le fichier et relancer |
-| `Chargement BigQuery impossible : Clé GCP introuvable` | la clé n'est pas dans `credentials/gcp_key.json` | placer la clé JSON à cet endroit (voir « Accès à GCP ») |
+| `Chargement BigQuery impossible : identifiants GCP introuvables` ou `DefaultCredentialsError` | la variable `GOOGLE_APPLICATION_CREDENTIALS` n'est pas définie dans ce terminal | `$env:GOOGLE_APPLICATION_CREDENTIALS = "credentials\gcp_key.json"` puis relancer (voir « Accès à GCP ») |
 | `Chargement BigQuery impossible : 403 ... Access Denied` | le compte n'a pas le droit d'écrire dans ce dataset | vérifier que le dataset utilisé est bien `dataset_group_1` |
 | `No module named 'google'` | les dépendances BigQuery ne sont pas installées | `pip install -r requirements.txt` |
 | `No matching distribution found for pandas>=3.0.6` | la version de Python est trop ancienne | installer Python 3.13 et recréer le `.venv` |

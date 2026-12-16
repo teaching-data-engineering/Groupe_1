@@ -3,6 +3,7 @@ import sys
 from datetime import date
 
 from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import DefaultCredentialsError
 
 from bandsintown_scraper.config import OUTPUT_CSV
 from bandsintown_scraper.loader import load_events_to_bigquery
@@ -78,7 +79,12 @@ def main():
         print("\nChargement dans BigQuery...")
         try:
             table_id, nb_rows = load_events_to_bigquery(events_df)
-        except (FileNotFoundError, GoogleAPIError) as error:
+        except DefaultCredentialsError:
+            sys.exit(
+                "Chargement BigQuery impossible : identifiants GCP introuvables. "
+                "Lancer d'abord : $env:GOOGLE_APPLICATION_CREDENTIALS = 'credentials\\gcp_key.json'"
+            )
+        except GoogleAPIError as error:
             sys.exit(f"Chargement BigQuery impossible : {error}")
         print(f"{nb_rows} événements chargés dans {table_id}")
 
