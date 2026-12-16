@@ -1,14 +1,13 @@
-import json
+import os
 import secrets
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import Header, HTTPException
 
-# Le token reste dans credentials/, ignoré par git : il ne doit jamais être écrit dans le code
-API_TOKEN = json.loads(Path("credentials/api_token.json").read_text(encoding="utf-8"))["token"]
+# Le token vient d'une variable d'environnement : il n'est écrit dans aucun fichier du projet
+API_TOKEN = os.environ.get("API_TOKEN")
 if not API_TOKEN:
-    raise ValueError("Le token de credentials/api_token.json est vide : l'API ne démarre pas sans token.")
+    raise ValueError("La variable d'environnement API_TOKEN est absente : l'API ne démarre pas sans token.")
 
 
 def verify_token(x_token: Annotated[str | None, Header()] = None, token: str | None = None):

@@ -73,8 +73,7 @@ Groupe_1/
 │   └── events_bandsintown.csv  résultat final : une ligne par événement
 ├── models/                     modèles entraînés (.joblib) et leurs rapports (.json). Seul le modèle final est versionné
 ├── credentials/                secrets, ignorés par git, à ne jamais commiter
-│   ├── gcp_key.json            clé du compte de service GCP
-│   └── api_token.json          token de l'API
+│   └── gcp_key.json            clé du compte de service GCP
 ├── requirements.txt            dépendances du projet
 ├── requirements-dev.txt        dépendances pour les tests et les notebooks
 └── requirements_API.txt        dépendances de l'API
@@ -387,10 +386,11 @@ L'API FastAPI lit les événements dans BigQuery, avec la fonction `run_query` d
 Il faut trois éléments :
 
 1. `credentials/gcp_key.json` : la clé GCP, pour lire BigQuery ;
-2. `credentials/api_token.json` : le token de l'API (voir ci-dessous) ;
+2. la variable d'environnement `API_TOKEN` : le token de l'API (voir ci-dessous) ;
 3. un modèle `.joblib` et son rapport `.json` dans `models/`, seulement pour la route de prédiction : `python main.py --skip-scraping --train`.
 
-```bash
+```powershell
+$env:API_TOKEN = "votre_token"
 fastapi dev api/app/main.py
 ```
 
@@ -400,12 +400,12 @@ L'API tourne alors sur `http://127.0.0.1:8000`, et la page `http://127.0.0.1:800
 
 Chaque requête doit envoyer un token, sinon l'API répond **403**. La fonction `verify_token` (`security.py`) est appliquée à toutes les routes par `FastAPI(dependencies=[Depends(verify_token)])`.
 
-Le token n'est pas écrit dans le code : il est lu dans `credentials/api_token.json`, ignoré par git, et se transmet en privé.
+Le token n'est écrit dans aucun fichier du projet : il est lu dans la variable d'environnement `API_TOKEN` (`os.environ`). En local, on la crée dans le terminal avant de lancer l'API ; elle disparaît à la fermeture du terminal. Au déploiement, Cloud Run lit le secret et crée cette variable pour le conteneur. Le token se transmet en privé.
 
-```json
-{
-  "token": "votre_token"
-}
+Pour générer un nouveau token :
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 | Où envoyer le token | Exemple |
@@ -415,12 +415,11 @@ Le token n'est pas écrit dans le code : il est lu dans `credentials/api_token.j
 | Page `/docs` | champ `x-token` de chaque route, après « Try it out » |
 
 ```python
-import json
-from pathlib import Path
+import os
 
 import requests
 
-token = json.loads(Path("credentials/api_token.json").read_text())["token"]
+token = os.environ["API_TOKEN"]
 print(requests.get("http://127.0.0.1:8000/events", headers={"X-Token": token}).json())
 ```
 
@@ -537,7 +536,7 @@ Les 24 tests utilisent de petites données inventées et des dossiers temporaire
 | `No matching distribution found for pandas>=3.0.6` | la version de Python est trop ancienne | installer Python 3.13 et recréer le `.venv` |
 | `The scipy install you are using seems to be broken` | installation abîmée, souvent parce que le `.venv` est dans OneDrive | `python -m pip install --force-reinstall --no-cache-dir scipy`, ou recréer le `.venv` hors de OneDrive |
 | `'fastapi' n'est pas reconnu` | le `.venv` n'est pas activé, ou les dépendances de l'API manquent | activer le `.venv`, puis `pip install -r requirements_API.txt` |
-| `FileNotFoundError: ... api_token.json` au lancement de l'API | le token de l'API manque | créer `credentials/api_token.json` (voir « Sécurité ») |
+| `La variable d'environnement API_TOKEN est absente` au lancement de l'API | le token n'est pas défini dans ce terminal | `$env:API_TOKEN = "votre_token"` puis relancer (voir « Sécurité ») |
 | `ERR_CONNECTION_REFUSED` dans le navigateur | l'API n'est pas lancée | lancer `fastapi dev api/app/main.py` et laisser le terminal ouvert |
 | `{"detail":"Token absent ou invalide"}` | le token est absent ou incorrect | envoyer le bon token (voir « Sécurité ») |
 | `{"detail":"Aucun modèle : ..."}` | aucun modèle dans `models/` | `git pull` pour récupérer le modèle final, ou `python main.py --skip-scraping --train`, puis redémarrer l'API |
